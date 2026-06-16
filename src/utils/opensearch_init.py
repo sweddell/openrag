@@ -251,6 +251,43 @@ async def _ensure_opensearch_index():
         )
 
 
+async def _repair_malformed_index(os_client, index_name: str, index_body: dict) -> None:
+    """Recreate an existing index that lost its k-NN settings or mappings, if it is empty.
+
+    Orchestraite patch: an index created before the embedding model was configured
+    can end up without `index.knn` or field mappings, which silently breaks vector
+    search. Empty indexes are recreated; populated ones are only logged.
+    """
+    settings = await os_client.indices.get_settings(index=index_name)
+    mappings = await os_client.indices.get_mapping(index=index_name)
+    index_settings = settings.get(index_name, {}).get("settings", {}).get("index", {})
+    index_mappings = mappings.get(index_name, {}).get("mappings", {})
+    knn_enabled = index_settings.get("knn") in ("true", True)
+    has_properties = bool(index_mappings.get("properties"))
+    if knn_enabled and has_properties:
+        return
+
+    stats = await os_client.indices.stats(index=index_name)
+    doc_count = stats.get("indices", {}).get(index_name, {}).get("total", {}).get("docs", {}).get("count", 0)
+    if doc_count == 0:
+        logger.warning(
+            "Malformed empty index detected — recreating",
+            index_name=index_name,
+            knn_enabled=knn_enabled,
+            has_properties=has_properties,
+        )
+        await os_client.indices.delete(index=index_name)
+        await os_client.indices.create(index=index_name, body=index_body)
+    else:
+        logger.error(
+            "Malformed index has data and cannot be auto-repaired; manual reindex required",
+            index_name=index_name,
+            knn_enabled=knn_enabled,
+            has_properties=has_properties,
+            doc_count=doc_count,
+        )
+
+
 async def init_index(opensearch_client=None, admin_username: str = None):
     """Initialize OpenSearch index and security roles"""
     os_client = opensearch_client or clients.opensearch
@@ -295,6 +332,7 @@ async def init_index(opensearch_client=None, admin_username: str = None):
                 Category.OPENSEARCH_INDEX, MessageId.ORB_OS_INDEX_CREATED
             )
         else:
+            await _repair_malformed_index(os_client, index_name, index_body)
             logger.info(
                 "Index already exists, skipping creation",
                 index_name=index_name,
