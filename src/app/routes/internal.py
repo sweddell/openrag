@@ -31,6 +31,7 @@ from api import (
     upload,
 )
 from api import keys as api_keys
+from api.entity_extract import entity_extract_endpoint
 from api.health import (
     diagnose_console_component,
     get_console_component_logs,
@@ -556,6 +557,14 @@ def register_internal_routes(app: FastAPI):
     app.include_router(users_api.router)
     # Public — must work pre-auth so the onboarding wizard can render.
     app.include_router(config_api.router)
+
+    # Orchestraite patch: entity extraction for the knowledge graph
+    app.add_api_route(
+        "/api/openrag/entity-extract",
+        entity_extract_endpoint,
+        methods=["POST"],
+        tags=["internal"],
+    )
 
     # ===== API Key Management Endpoints (JWT auth for UI) =====
     app.add_api_route("/keys", api_keys.list_keys_endpoint, methods=["GET"], tags=["internal"])
