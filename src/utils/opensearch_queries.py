@@ -211,6 +211,28 @@ FILTER_FIELD_MAPPING = {
 }
 
 
+def build_field_filter_clause(field_name: str, values: list) -> dict | None:
+    """Build a filter clause for one field, honouring ``*``/``?`` wildcard values.
+
+    Orchestraite patch: knowledge filters scope by filename prefix (e.g. ``<orgId>__*``).
+    ``term``/``terms`` treat ``*`` literally and match nothing, so wildcard values
+    become ``wildcard`` clauses. A bare ``"*"`` means "no constraint" and returns None.
+    Callers handle the empty-list case themselves.
+    """
+    meaningful = [v for v in values if v != "*"]
+    if not meaningful:
+        return None
+    term_values = [v for v in meaningful if not (isinstance(v, str) and ("*" in v or "?" in v))]
+    wildcard_values = [v for v in meaningful if v not in term_values]
+    clauses: list[dict] = []
+    if len(term_values) == 1:
+        clauses.append({"term": {field_name: term_values[0]}})
+    elif term_values:
+        clauses.append({"terms": {field_name: term_values}})
+    clauses.extend({"wildcard": {field_name: {"value": v}}} for v in wildcard_values)
+    return clauses[0] if len(clauses) == 1 else {"bool": {"should": clauses, "minimum_should_match": 1}}
+
+
 def build_filter_clauses(
     filters: dict | None, *, empty_list_matches_nothing: bool = False
 ) -> list[dict]:
@@ -237,10 +259,10 @@ def build_filter_clauses(
         if len(values) == 0:
             if empty_list_matches_nothing:
                 clauses.append({"term": {field_name: "__IMPOSSIBLE_VALUE__"}})
-        elif len(values) == 1:
-            clauses.append({"term": {field_name: values[0]}})
         else:
-            clauses.append({"terms": {field_name: values}})
+            clause = build_field_filter_clause(field_name, values)
+            if clause is not None:
+                clauses.append(clause)
 
     date_clause = build_date_range_query(
         "indexed_time",

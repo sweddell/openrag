@@ -42,6 +42,7 @@ from utils.logging_config import get_logger
 from utils.opensearch_queries import (
     build_date_range_query,
     build_exact_filtered_knn_query,
+    build_field_filter_clause,
     supports_inner_knn_filter,
 )
 
@@ -78,17 +79,10 @@ def _build_search_filter_clauses(filters: dict[str, Any] | None) -> list[dict[st
         if not values:
             clauses.append({"term": {field_name: "__IMPOSSIBLE_VALUE__"}})
         elif field_name in _MAPPING_COMPATIBLE_FILTER_FIELDS:
-            terms_query = (
-                {"term": {field_name: values[0]}}
-                if len(values) == 1
-                else {"terms": {field_name: values}}
-            )
-            keyword_field = f"{field_name}.keyword"
-            keyword_query = (
-                {"term": {keyword_field: values[0]}}
-                if len(values) == 1
-                else {"terms": {keyword_field: values}}
-            )
+            terms_query = build_field_filter_clause(field_name, values)
+            if terms_query is None:
+                continue
+            keyword_query = build_field_filter_clause(f"{field_name}.keyword", values)
             clauses.append(
                 {
                     "bool": {
@@ -97,10 +91,10 @@ def _build_search_filter_clauses(filters: dict[str, Any] | None) -> list[dict[st
                     }
                 }
             )
-        elif len(values) == 1:
-            clauses.append({"term": {field_name: values[0]}})
         else:
-            clauses.append({"terms": {field_name: values}})
+            clause = build_field_filter_clause(field_name, values)
+            if clause is not None:
+                clauses.append(clause)
     date_clause = build_date_range_query(
         "indexed_time",
         gte=(filters or {}).get("created_after") or None,
