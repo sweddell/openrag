@@ -126,7 +126,7 @@ async def entity_extract_endpoint(body: EntityExtractRequest):
     _ollama_raw = os.environ.get("OLLAMA_URL") or os.environ.get("OLLAMA_ENDPOINT") or "http://host.docker.internal:11434"
     # In Docker, use host.docker.internal; on host, it resolves to localhost
     ollama_url = _ollama_raw.rstrip("/")
-    llm_model = body.llm_model or "graphrag-extractor:latest"
+    llm_model = body.llm_model or os.environ.get("ENTITY_EXTRACTION_MODEL", "graphrag-extractor:latest")
     # Strip ollama/ prefix for direct Ollama API
     ollama_model = llm_model.replace("ollama/", "")
 
