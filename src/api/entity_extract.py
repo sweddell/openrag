@@ -126,7 +126,9 @@ async def entity_extract_endpoint(body: EntityExtractRequest):
     _ollama_raw = os.environ.get("OLLAMA_URL") or os.environ.get("OLLAMA_ENDPOINT") or "http://host.docker.internal:11434"
     # In Docker, use host.docker.internal; on host, it resolves to localhost
     ollama_url = _ollama_raw.rstrip("/")
-    llm_model = body.llm_model or "graphrag-extractor:latest"
+    # Orchestraite: use the configured model (ENTITY_EXTRACTION_MODEL, else OpenRAG's own LLM_MODEL); the old
+    # custom "graphrag-extractor" model only exists where it was created by hand, and Ollama answers 404 otherwise.
+    llm_model = body.llm_model or os.environ.get("ENTITY_EXTRACTION_MODEL") or os.environ.get("LLM_MODEL") or "graphrag-extractor:latest"
     # Strip ollama/ prefix for direct Ollama API
     ollama_model = llm_model.replace("ollama/", "")
 
@@ -197,12 +199,15 @@ async def entity_extract_endpoint(body: EntityExtractRequest):
                                 "prompt": prompt,
                                 "stream": False,
                                 "options": {"temperature": 0, "num_ctx": 4096},
+                                # qwen3 thinks by default; its reasoning would come before the JSON.
+                                **({"think": False} if ollama_model.split("/")[-1].startswith("qwen3") else {}),
                             },
                         )
                         llm_resp.raise_for_status()
                         raw = llm_resp.json().get("response", "")
 
-                        # Strip markdown fences
+                        # Strip reasoning blocks and markdown fences
+                        raw = re.sub(r'<think>.*?</think>', '', raw, flags=re.DOTALL)
                         raw = re.sub(r'<.*?>', '', raw, flags=re.DOTALL).strip()
                         raw = re.sub(r'```(?:json)?\s*', '', raw).strip()
                         raw = raw.rstrip('`').strip()
